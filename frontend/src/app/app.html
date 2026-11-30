@@ -1,0 +1,15 @@
+<header>
+  <span class="brand">E-Commerce <small>CQRS · Event Sourcing</small></span>
+  <nav>
+    <a routerLink="/customers" routerLinkActive="active">Clients</a>
+    <a routerLink="/products" routerLinkActive="active">Inventaire</a>
+    <a routerLink="/orders" routerLinkActive="active">Commandes</a>
+    <a routerLink="/analytics" routerLinkActive="active">Analytics</a>
+  </nav>
+  <span class="user">{{ user }} <span class="badge">{{ role }}</span>
+    <button class="secondary" (click)="logout()">Déconnexion</button>
+  </span>
+</header>
+<main>
+  <router-outlet />
+</main>
