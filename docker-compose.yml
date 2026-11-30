@@ -1,5 +1,25 @@
+# ============================================================
+#  E-commerce microservices — Event Sourcing / CQRS
+#  Infra seule (dev)  : docker compose up -d axonserver mysql phpmyadmin kafka kafka-ui keycloak
+#  Système complet    : docker compose up -d --build
+# ============================================================
+
+x-spring-env: &spring-env
+  CONFIG_SERVICE_URL: http://config-service:9999
+  DISCOVERY_SERVICE_URL: http://discovery-service:8761/eureka
+  AXON_SERVER: axonserver:8124
+  DB_HOST: mysql
+  KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+
+x-healthcheck: &tcp-healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 30
+  start_period: 20s
+
 services:
 
+  # ------------------------------ Infrastructure ------------------------------
   axonserver:
     image: axoniq/axonserver:latest-jdk-17
     container_name: axonserver
@@ -67,6 +87,110 @@ services:
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
     depends_on:
       - kafka
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    container_name: keycloak
+    command: ["start-dev", "--import-realm"]
+    ports:
+      - "8080:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    volumes:
+      - ./docker/keycloak:/opt/keycloak/data/import
+
+  # --------------------------- Services techniques ----------------------------
+  config-service:
+    build: ./config-service
+    container_name: config-service
+    ports:
+      - "9999:9999"
+    environment:
+      <<: *spring-env
+      CONFIG_REPO_PATH: file:/config-repo/
+    volumes:
+      - ./config-repo:/config-repo
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/9999'"]
+      <<: *tcp-healthcheck
+
+  discovery-service:
+    build: ./discovery-service
+    container_name: discovery-service
+    ports:
+      - "8761:8761"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/8761'"]
+      <<: *tcp-healthcheck
+
+  gateway-service:
+    build: ./gateway-service
+    container_name: gateway-service
+    ports:
+      - "8888:8888"
+    environment:
+      <<: *spring-env
+      KEYCLOAK_JWK_URI: http://keycloak:8080/realms/ecommerce-realm/protocol/openid-connect/certs
+    restart: on-failure
+    depends_on:
+      config-service: { condition: service_healthy }
+      discovery-service: { condition: service_healthy }
+
+  # --------------------------- Services fonctionnels --------------------------
+  customer-service:
+    build: ./customer-service
+    container_name: customer-service
+    ports:
+      - "8081:8081"
+    environment: *spring-env
+    restart: on-failure
+    depends_on: &business-deps
+      config-service: { condition: service_healthy }
+      discovery-service: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+      axonserver: { condition: service_started }
+      kafka: { condition: service_started }
+
+  inventory-service:
+    build: ./inventory-service
+    container_name: inventory-service
+    ports:
+      - "8082:8082"
+    environment: *spring-env
+    restart: on-failure
+    depends_on: *business-deps
+
+  order-service:
+    build: ./order-service
+    container_name: order-service
+    ports:
+      - "8083:8083"
+    environment: *spring-env
+    restart: on-failure
+    depends_on: *business-deps
+
+  analytics-service:
+    build: ./analytics-service
+    container_name: analytics-service
+    ports:
+      - "8084:8084"
+    environment: *spring-env
+    restart: on-failure
+    depends_on:
+      config-service: { condition: service_healthy }
+      discovery-service: { condition: service_healthy }
+      kafka: { condition: service_started }
+
+  # --------------------------------- Frontend ---------------------------------
+  frontend:
+    build: ./frontend
+    container_name: frontend
+    ports:
+      - "4200:80"
+    depends_on:
+      - gateway-service
+      - keycloak
 
 volumes:
   axon_data:
